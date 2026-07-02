@@ -1,0 +1,18 @@
+# --- Build directories ---
+build/
+Build/
+
+# --- IDE / editor files ---
+.vscode/
+.vs/
+.idea/
+*~
+
+# --- OS files ---
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Binary files
+*.h265
+*.onnx
