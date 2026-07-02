@@ -1,0 +1,9 @@
+CodeStyle:
+All headers must be stored in "include" folder.
+All sources must be stored in "src" folder.
+All tests must be stored in "tests" folder.
+Class members has a snake_style naming, instance variables prefix is "m_", common variables prefix is "c_".
+Variables naming in functions: snake style, without prefix.
+Don't Add to each method call "std::cout << __FUNCTION__ << std::endl;" at the beginning.
+Don't request any interactive input from user, if it's not required by the task.
+Don't change CMakeLists.txt file, if it's not required by the task.

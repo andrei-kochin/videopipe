@@ -1,0 +1,10 @@
+Follow further promts in a strict order:
+1. tests/tests.pmt
+2. decoder_callback.pmt
+3. decoder.pmt
+4. decode_scheduler.pmt
+5. model_callback.pmt
+6. model.pmt
+7. model_resnet18.pmt
+8, model_yolo.pmt
+8. main.pmt

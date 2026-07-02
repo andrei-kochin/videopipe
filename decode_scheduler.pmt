@@ -1,0 +1,100 @@
+Dependencies:
+  !codestyle.pmt as requirement to follow
+  decoder_context.hpp, include it later in source file only
+
+Task:
+Using C++, do not generate any source-code related text while generation.
+1. Get Dependencies and get it into account.
+2. Declarations must be stored in "decode_scheduler.hpp".
+3. Definitions must be stored in "decode_scheduler.cpp".
+4. Tests must use Google Test as base and stored in an existing subfolder "tests", file name is "tests_decode_scheduler.cpp", main() function exist in another source..
+5. Then take description below and generate sources as described.
+6. After that generate only tests for described structures, no need to generate common code.
+7. Don't touch any other files, except listed
+
+Define:
+MIN_DECODER_THREAD_COUNT, equal to 2
+
+Struct: DecodeThread
+Structure is used only in DecodeScheduler declaration, put only forward declaration into a header.
+Public members:
+m_thread, thread
+m_scheduler, pointer on DecodeScheduler
+m_mutex, mutex used in thread for wait
+m_stop, bool, false by default
+m_hip_stream, hipStream_t, nullptr by default, HIP Stream for the thread
+
+Forward declaration of DecoderContext.
+
+Class: DecodeScheduler
+Private members:
+m_device_id, same as DecoderContext.m_device_id, index checked when decoders are creating
+m_thread_pool, vector of pointer on DecodeThread, empty by default
+m_decoders_mutex, mutex, used for thread safe access to m_decoders
+m_decoders, vector of pointer on DecoderContext, empty by default
+m_wait_cv, condition variable, used for signaling threads to wake up when decoders completed
+m_wait_mutex, mutex, used for thread safe access to m_wait_cv
+Protected members:
+"thread_func" method:
+  arguments:
+    descriptor, pointer on an associated DecodeThread structure
+  functionality:
+    Start function and suspend immediately, waiting for run() call.
+    Initialize an offset by zero.
+    thread safe block using m_decoders_mutex:
+      Calls get_next_decoder() with a current offset, stores it as decoder_context and locks the context.
+    If decoder_context isn't null then call parse_next_chunk(), otherwise:
+      release mutex;
+      check if has_tasks() is false then signal m_wait_cv;
+      suspend thread using m_mutex.
+"get_next_decoder" method:
+  arguments:
+    offset, 8 byte of size, used to get offset in m_decoders for further lookup, also returns a value of found context.
+  functionality:
+    Thread unsafe.
+    Goes thru all m_decoders, starting with "offset" index, starts once from beginning if nothing found.
+    Returns a pointer on any released DecoderContext, which has available chunks, and puts index of found context into "found_index".
+    If nothing found - return nullptr, found_index set to 0.
+Public members:
+Class constructor
+Class destructor (virtual)
+  Stop all threads.
+  Wait until threads stopped.
+  Free allocated resources.
+"init" method:
+  arguments:
+    thread_count, 1 byte unsigned int
+    device_id, same as DecoderContext.m_device_id, default value is 0
+  functionality:
+    Throw an exception if m_decoders or m_thread_pool isn't empty.
+    Check if thread_count more than MIN_DECODER_THREAD_COUNT. If not - use at least minimal amount.
+    Create requested amount of DecodeThread.
+    Create a m_hip_stream by calling hipStreamCreateWithFlags, flag is 0.
+    Throw an exception if the call is failed.
+    Create a thread for each DecodeThread with thread_func handler and suspend thread.
+    Stores device_id in m_device_id.
+"set_device_id", "get_device_id" methods
+  setter and getter for m_device_id.
+"create_decoder" method:
+  arguments:
+    full_path, string, path to a bitstream
+    count, 2 byte unsigned int, optional, default value is 1
+  functionality:
+    Thread safe by using m_decoders_mutex.
+    Create a requested count of a new DecoderContext and put it into m_decoders.
+    Init each DecoderContext using m_device_id.
+    Call load_bitstream for each created DecoderContext with provided full_path.
+    Returns pointer on the created DecoderContext.
+"run" method:
+  Throws an exception if m_thread_pool is empty.
+  Throws an exception if m_decoders is empty.
+  Wake up all threads from m_thread_pool.
+"stop" method:
+  set m_stop to true for all threads from m_thread_pool.
+"has_tasks" method:
+  Checks all m_decoders and returns true if any has get_available_chunks() greater than 0.
+"wait_for_completion" method:
+  functionality:
+    Thread safe block using m_wait_mutex:
+      Check if has_tasks() is false then return.
+      Wait for m_wait_cv to be signaled.

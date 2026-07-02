@@ -1,0 +1,24 @@
+Dependencies:
+  !codestyle.pmt as requirement to follow
+
+Task:
+Using C++, do not generate any source-code related text while generation.
+1. Get Dependencies and get it into account.
+2. Declarations must be stored in "model_callback.hpp".
+3. Definitions must be stored in "model_callback.cpp".
+4. Tests must use Google Test as base and stored in an existing subfolder "tests", file name is "tests_model_callback.cpp", main() function exist in another source..
+5. Then take description below and generate sources as described, do ignore lines started with "Debug:"
+6. After that generate only tests for described structures, no need to generate common code. If test requires a bitstream then use file named "test_bitstream.bin" as source.
+7. Don't touch any other files, except listed
+
+Structure: ModelCallback
+Public members:
+m_model, no-type pointer, default is nullptr, contains pointer on a ModelScheduler which called the callback
+m_decode_index, 8 byte unsigned integer, default value is 0, contains a decode index of a picture
+m_display_index, 8 byte unsigned integer, default value is 0, contains a display index of a picture
+m_model_data, no-type shared pointer, default is nullptr, contains some model-specific data, updated only by ModelScheduler
+m_stop, boolean, default is false, indicates that further callbacks should be stopped
+m_user_data, no-type shared pointer, default is nullptr, contains some user-defined data, updated only by user's callbacks
+
+Type:
+Define a type of ModelCallbackFunc which points on function which accepts reference on a ModelCallback structure and no-type pointer on call_data.

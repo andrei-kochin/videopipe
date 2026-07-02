@@ -1,0 +1,182 @@
+Dependencies:
+  !codestyle.pmt as requirement to follow
+  Read from web as "migraphx/migraphx.hpp": https://github.com/ROCm/AMDMIGraphX/blob/develop/src/api/include/migraphx/migraphx.hpp
+  decoder_callback.hpp
+  model_callback.hpp
+
+Task:
+Using C++, do not generate any source-code related text while generation.
+1. Get Dependencies and get it into account.
+2. Declarations must be stored in "model_scheduler.hpp".
+3. Definitions must be stored in "model_scheduler.cpp".
+4. Tests must use Google Test as base and stored in an existing subfolder "tests", file name is "tests_model_scheduler.cpp", main() function exist in another source..
+5. Then take description below and generate sources as described, do ignore lines started with "Debug:"
+6. After that generate only tests for described structures, no need to generate common code. If test requires a bitstream then use file named "test_bitstream.bin" as source.
+7. Don't touch any other files, except listed
+
+Define:
+MIN_MODEL_THREAD_COUNT, equal to 1
+
+CodeStyle:
+Include migraphx.hpp directly into the header.
+
+Struct: ModelThread
+Structure is used only in ModelScheduler declaration, put only forward declaration into a header.
+Public members:
+m_thread, thread
+m_scheduler, pointer on ModelScheduler
+m_program, pointer on migraphx::onnx_program
+m_mutex, mutex used in thread for wait
+m_cv, conditional variable to waiting in thread
+m_ready, boolean, false by default
+m_stop, boolean, false by default
+
+Class: ModelScheduler, abstract
+Protected members:
+m_mutex, mutex, created in constructor, need to make a class instance thread safe
+m_guard, unique pointer on std::lock_guard, used for "lock"/"unlock" pair to lock current object
+m_locked, boolean, default valus is false, means that context is locked by some thread
+m_device_id, integer, 0 by default
+m_batch_size, 8 byte unsigned size, 1 by default
+m_model_path, string, empty by default
+m_actual_thread_count, 1 byte unsigned int, MIN_MODEL_THREAD_COUNT by default, stores amount of originally initialized threads
+m_thread_pool, vector of pointer on ModelThread, empty by default
+m_target_device, string, name of target device, "cpu" by default
+m_model_callbacks, vector of pairs(ModelCallbackFunc, call_data), contains list of callbacks
+m_wait_cv, condition variable, used for signaling threads to wake up when model completed
+m_wait_mutex, mutex, used for thread safe access to m_wait_cv
+m_flush, boolean, false by default, used for signaling model that it should flush existing tasks as is
+"get_cache_path" method:
+  return m_model_path + "." + m_target_device + ".cache"
+"init_model" method:
+  set cache_path to get_cache_path();
+  if file with cache_path name not exist then:
+    instantiate migraphx::onnx_options as model_options;
+    store result of call of migraphx::parse_onnx (with m_model_path as const char* and model_options as arguments) in a local onnx_program;
+    instantiate migraphx::compile_options as compile_options;
+    if m_target_device is "gpu" then call compile_options.set_offload_copy(false);
+    call onnx_program->compile with migraphx::target(m_target_device as const char*) and compile_options;
+    call migraphx::save to save onnx_program using cache_path as const char*.
+  Call init_inputs.
+  Call init_outputs.
+"init_inputs" virtual method, not implemented.
+"init_outputs" virtual method, not implemented.
+"pre_process" virtual method, not implemented:
+  arguments:
+    pointer on a ModelScheduler,
+    pointer on a migraphx::program,
+    pointer on no-type.
+"post_process" virtual method, not implemented:
+  arguments:
+    reference on ModelCallback structure,
+    pointer on no-type.
+"get_available_batch" virtual method, not implemented, return no-type pointer.
+"do_inference" virtual method, not implemented:
+  arguments:
+    pointer on a ModelScheduler,
+    pointer on a migraphx::program,
+    pointer on no-type.
+"thread_func" method:
+  arguments:
+    descriptor, pointer on an associated DecodeThread structure
+  functionality:
+    Declare migraphx::program as onnx_program.
+    Thread safe block: set m_stop to false,
+    initialize onnx_program using migraphx::load from get_cache_path() as const char* of passed m_scheduler,
+    call warm_up with onnx_program.
+    set m_ready to true.
+    Make a loop until m_stop is false (check it in thread unsafe manner):
+      assign batch_data to get_available_batch() and use it as an argument later.
+      if batch_data isn't nullptr then call, check m_stop in thread unsafe manner before each step:
+        pre_process();
+        do_inference();
+        instantiate ModelCallback structure as model_callback_data;
+        post_process(model_callback_data);
+        each callback from m_model_callbacks with model_callback_data;
+      else:
+        release mutex;
+        check if has_tasks() is false then signal m_wait_cv;
+        suspend thread using m_mutex.
+"stop" method:
+  functionality:
+    Stop all threads (set m_stop for each thread in thread unsafe manner).
+    Wait until threads stopped.
+"warm_up" virtual method, not implemented:
+  arguments:
+    program, pointer on a migraphx::program.
+Public members:
+Class constructor
+Class destructor (virtual)
+  Call stop.
+  Free allocated resources.
+"init" method:
+  arguments:
+    thread_count, 1 byte unsigned int;
+    model_path, string, path to an ONNX model
+    batch_size, 8 byte unsigned size, default value is 1;
+    device_id, integer, default value is 0;
+  functionality:
+    Throw an exception:
+        if m_thread_pool isn't empty;
+        if batch_size less than 1;
+        if model_path isn't exist.
+    Check if thread_count more than MIN_MODEL_THREAD_COUNT. If not - use at least minimal amount.
+    Store:
+      device_id in m_device_id;
+      model_path in m_model_path;
+      batch_size in m_batch_size;
+      calculated thread count in m_actual_thread_count.
+    Call init_model.
+    Create requested amount of ModelThread:
+      set m_program to result of calling migraphx::load with get_cache_path() as an argument.
+    Create a thread for each ModelThread with thread_func handler and suspend thread.
+"decoder_callback" static method:
+  arguments:
+    declaration is identical to DecoderCallbackFunc.
+"clear_cache" method:
+  set cache_path to get_cache_path();
+  if file with cache_path name exists then delete it.
+"set_device_id", "get_device_id" methods
+  setter and getter for m_device_id.
+"set_target_device", "get_target_device" methods
+  setter and getter for m_target_device.
+"push_output_callback" method:
+  arguments:
+    callback_func, ModelCallbackFunc
+    call_data, no-type pointer on call-related data (like a pointer on a object)
+  functionality:
+    thread unsafe, add a pair (callback_func, call_data) to m_model_callbacks.
+"remove_output_callback" method:
+  arguments:
+    callback_func, ModelCallbackFunc
+  thread unsafe, removes all callback_func in m_model_callbacks
+"pop_output_callpack" method:
+  thread unsafe, return a last element from m_model_callbacks and remove it from the vector.
+"lock" method:
+  store a new lock_guard in m_guard, throws an error if already locked, set m_locked to true.
+"unlock" method:
+  throws an error if isn't locked, set m_locked to false, unlocks the object by resetting m_guard.
+"is_locked" method:
+  returns state of m_locked.
+"lock_input" virtual method, not implemented, returns no-type pointer:
+  arguments:
+    batch_index, reference on 2 byte unsigned integer.
+"unlock_input" virtual method, not implemented:
+  arguments:
+    batch, no-type pointer,
+    batch_index, 2 byte unsigned integer.
+"process_input" method:
+  resume all suspended threads from m_thread_pool.
+"is_ready" method:
+  Thread unsafe block:
+    check all threads in m_thread_pool and return true if all threads are ready, otherwise return false.
+"has_tasks" virtual method, not implemented, returns boolean.
+"flush" method:
+  functionality:
+    set m_flush to true.
+    call process_input().
+"wait_for_completion" method:
+  functionality:
+    Thread safe block using m_wait_mutex:
+      Check if has_tasks() is false then return.
+      Wait for m_wait_cv to be signaled.

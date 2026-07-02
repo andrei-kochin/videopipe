@@ -1,0 +1,145 @@
+Dependencies:
+  !codestyle.pmt as requirement to follow
+  Read from web as "migraphx/migraphx.h": https://github.com/ROCm/AMDMIGraphX/blob/develop/src/api/include/migraphx/migraphx.hpp
+  model_scheduler.hpp
+  model_resnet18_dict.hpp
+  csc_kernel.hpp
+
+Task:
+Using C++, do not generate any source-code related text while generation.
+1. Get Dependencies and get it into account.
+2. Declarations must be stored in "model_resnet18.hpp".
+3. Definitions must be stored in "model_resnet18.cpp".
+4. Tests must use Google Test as base and stored in an existing subfolder "tests", file name is "tests_model_resnet18.cpp", main() function exist in another source..
+5. Then take description below and generate sources as described, do ignore lines started with "Debug:"
+6. After that generate only tests for described structures, no need to generate common code. If test requires a bitstream then use file named "test_bitstream.bin" as source.
+7. Don't touch any other files, except listed
+
+Define in source file:
+MODEL_INPUT_WIDTH = 224
+MODEL_INPUT_HEIGHT = 224
+MODEL_OUTPUT_LEN = 1000
+
+CodeStyle:
+model_resnet18_dict.hpp - include into definitions file
+csc_kernel.hpp - include into definitions file
+
+Structure: ModelInferenceDataResnet18
+Public members:
+m_input_data, no-type pointer, nullptr by default
+m_output_data, no-type pointer, nullptr by default
+m_user_data, vector of no-type shared pointer, default is nullptr, contains some user-defined data for a batch, updated only by user's code
+m_size, 2 byte unsigned integer, 0 by default, actual batch size
+m_completed, vector of boolean
+
+Class: ModelResnet18 inherited from ModelScheduler
+Private members:
+m_batch_pool, vector of ModelInferenceDataResnet18
+m_batch_data, vector of ModelInferenceDataResnet18
+"allocate_input" method:
+  using hipMalloc allocates m_batch_size*3*MODEL_INPUT_WIDTH*MODEL_INPUT_HEIGHT*sizeof(float) bytes of memory.
+  check each hipMalloc call result and throw an exception if it fails.
+  return allocated pointer.
+"allocate_output" method:
+  using hipMalloc allocates m_batch_size*MODEL_OUTPUT_LEN*sizeof(float) bytes of memory.
+  check each hipMalloc call result and throw an exception if it fails.
+  return allocated pointer.
+Protected members:
+"init_inputs" virtual method:
+  create m_actual_thread_count amount of ModelInferenceDataResnet18 and store it in m_batch_pool.
+  for each element in m_batch_pool:
+    allocate input;
+    resize m_completed to m_batch_size and set elements to false.
+    resize m_user_data to m_batch_size and set elements to nullptr.
+"init_outputs" virtual method:
+  for each element in m_batch_pool allocate output.
+"pre_process" virtual method:
+  arguments:
+    scheduler, pointer on a ModelScheduler,
+    program, pointer on a migraphx::program,
+    inference_data_ptr, pointer on no-type.
+  functionality:
+"post_process" virtual method:
+  arguments:
+    callback_data, reference on ModelCallback structure,
+    inference_data_ptr, pointer on no-type.
+  functionality:
+    cast inference_data_ptr as reference ModelInferenceDataResnet18 named inference_data.
+    allocate output_data on heap with size equal to "allocate_output" size.
+    copy memory from inference_data.m_output_data to output_data.
+    check the memory copy call's result and throw an exception if it fails.
+    put shared_ptr with output_data and custom deleter to m_model_data.
+    using std::fill set each item in inference_data.m_completed to false.
+    set inference_data.m_size to 0.
+"get_available_batch" virtual method:
+  lock current object.
+  if m_flush is false then:
+    find any element in m_batch_available where all m_completed elements are true and m_size equal to m_batch_size.
+  else:
+    find any element in m_batch_available where count of m_completed items (which are equal to true) is equal to m_size.
+  remove found element from m_batch_data.
+  unlock current object.
+  return pointer on found element.
+"do_inference" virtual method, not implemented:
+  arguments:
+    scheduler, pointer on a ModelScheduler,
+    program, pointer on a migraphx::program,
+    inference_data_ptr, pointer on no-type.
+  functionality:
+    cast inference_data_ptr as reference ModelInferenceDataResnet18 named inference_data.
+    assign parameter_shapes to program->get_parameter_shapes().
+    instantiate migraphx::program_parameters as program_parameters.
+    add parameter with name "main:#output_0", get shape from parameter_shapes with same name, data pointer from inference_data.m_output_data.
+    add parameter with name "input", get shape from parameter_shapes with same name, data pointer from inference_data.m_input_data.
+    eval program with program_parameters.
+"warm_up" method:
+  arguments:
+    program, pointer on a migraphx::program.
+  functionality:
+    check that m_batch_pool isn't empty, throw an exception if it is.
+    call do_inference with this, program and pointer on a first element in m_batch_pool.
+Public members:
+Class constructor
+Class destructor (virtual)
+  Call stop.
+  Call hipFree for all pointers stored in m_batch_pool, ingore return value.
+  Free other allocated resources.
+"decoder_callback" static method:
+  arguments:
+    declaration is identical to DecoderCallbackFunc.
+  functionality:
+    cast no-type argument as reference on ModelResnet18 name model_scheduler.
+    assign batch_data to model_scheduler.lock_input(batch_index).
+    store DecoderCallback's m_user_data in batch_data.m_user_data[batch_index].
+    call Nv12ToResizedRGB with data from DecoderCallback, use MODEL_INPUT_WIDTH as dst_width, MODEL_INPUT_HEIGHT as dst_height, m_input_data[batch_index] as rgb_plane.
+    call model_scheduler.unlock_input().
+    call model_scheduler.process_data().
+"get_channels" static method, returns 3.
+"get_width" static method, returns MODEL_INPUT_WIDTH.
+"get_height" static method, return MODEL_INPUT_HEIGHT.
+"get_output_size" static method, returns MODEL_OUTPUT_LEN.
+"get_name_by_id" static method:
+  arguments:
+    id, 8 byte unsigned size.
+  functionality:
+    check that id is in range 0..999, throw an exception if not.
+    return a string from map id2label.
+"lock_input" virtual method, returns no-type pointer:
+  arguments:
+    batch_index, reference on 2 byte unsigned integer.
+  functionality:
+    lock current object.
+    find a first element in m_batch_data where m_size less than m_batch_size.
+    if nothing found - allocate a new ModelInferenceDataResnet18 and allocate new input and output.
+    increment m_size.
+    unlock current object.
+    return pointer on found element.
+"unlock_input" virtual method:
+  arguments:
+    batch, no-type pointer,
+    batch_index, 2 byte unsigned integer.
+  functionality:
+    lock current object.
+    cast batch as reference on ModelInferenceDataResnet18 named inference_data.
+    set m_completed for batch_index to true.
+    unlock current object.

@@ -1,0 +1,17 @@
+Dependencies:
+  Google Test
+
+Task:
+Don't use any existing sources, generate everything from beginning.
+Using C++, do not generate any source-code related text while generation.
+1. Get Dependencies and get it into account.
+2. Declarations must be stored in "main.hpp".
+3. Definitions must be stored in "main.cpp".
+5. Then take description below and generate sources as described.
+
+Create a minimal-required main.cpp to run Google Tests.
+
+Create CMakeLists.txt which uses Google Tests.
+
+CMakeLists.txt logic should follow next:
+  Application must be built from main.cpp and all found in tests folder *.cpp files.

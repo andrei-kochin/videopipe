@@ -1,0 +1,53 @@
+Dependencies:
+  !codestyle.pmt as requirement to follow
+  decode_scheduler.hpp
+  decoder_context.hpp
+  decoder_callback.hpp
+  model_yolo.hpp
+  model_callback.hpp
+
+Task:
+Using C++, do not generate any source-code related text while generation.
+1. Get Dependencies and get it into account.
+2. Declarations must be stored in "main.hpp".
+3. Definitions must be stored in "main.cpp".
+4. Then take description below and generate sources as described.
+5. Don't touch any other files, except listed
+
+Create a function "decoding_done" which accepts reference on a DecoderCallback and no-type pointer on call_data.
+  functionality:
+    cast call_data as reference on DecoderCallback structure named decoder_callback.
+    print decoder_callback.m_decoder_context.
+    print decoder_callback.m_hip_stream.
+    print decoder_callback.m_decode_index.
+    print decoder_callback.m_display_index.
+    print decoder_callback.m_dev_mem_ptr.
+    print decoder_callback.m_pitch.
+    print decoder_callback.m_frame_width.
+    print decoder_callback.m_frame_height.
+    print decoder_callback.m_stop.
+    print decoder_callback.m_user_data.
+Create a function "inference_done" which accepts reference on a ModelCallback and no-type pointer on call_data.
+  functionality:
+    cast call_data as reference on ModelCallback structure named model_callback.
+    print model_callback.m_model.
+    print model_callback.m_decode_index.
+    print model_callback.m_display_index.
+    print model_callback.m_model_data.
+    print model_callback.m_stop.
+    print model_callback.m_user_data.
+Create a "main" function:
+  Instantiate DecodeScheduler named decode_scheduler.
+  Instantiate ModelYolo named model.
+  Call model.set_target_device("gpu").
+  Push inference_done callback to model.
+  Init model for 4 threads, "yolo8n4b.onnx" and batch size 4.
+
+  Initialize decode_scheduler for 2 threads.
+  Then add to decode_scheduler 5 streams with relative path "video.h265",
+    and push callbacks "decoding_done" and ModelYolo::decoder_callback.
+
+  Call decode_scheduler.run().
+  While decode_scheduler has tasks or model has tasks do wait for 10 milliseconds.
+  Print "Everything is done".
+  If everything fine - exit application with code 0.

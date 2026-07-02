@@ -1,0 +1,210 @@
+Dependencies:
+  !codestyle.pmt as requirement to follow
+  Read from web as "migraphx/migraphx.h": https://github.com/ROCm/AMDMIGraphX/blob/develop/src/api/include/migraphx/migraphx.hpp
+  model_scheduler.hpp
+  model_yolo_dict.hpp
+  csc_kernel.hpp
+
+Task:
+Using C++, do not generate any source-code related text while generation.
+1. Get Dependencies and get it into account.
+2. Declarations must be stored in "model_yolo.hpp".
+3. Definitions must be stored in "model_yolo.cpp".
+4. Tests must use Google Test as base and stored in an existing subfolder "tests", file name is "tests_model_yolo.cpp", main() function exist in another source..
+5. Then take description below and generate sources as described, do ignore lines started with "Debug:"
+6. After that generate only tests for described structures, no need to generate common code. If test requires a bitstream then use file named "test_bitstream.bin" as source.
+7. Don't touch any other files, except listed
+
+Define in source file:
+MODEL_INPUT_WIDTH = 640
+MODEL_INPUT_HEIGHT = 640
+MODEL_OUTPUT_LEN = 8400
+
+CodeStyle:
+model_yolo_dict.hpp - include into definitions file
+csc_kernel.hpp - include into definitions file
+
+Structure: ModelYoloDetection
+Public members:
+m_class_id, 2 byte unsigned integer, 0 by default
+m_score, float, 0.0 by default
+m_x, float, 0.0 by default
+m_y, float, 0.0 by default
+m_right, float, 0.0 by default
+m_bottom, float, 0.0 by default
+m_width, float, 0.0 by default
+m_height, float, 0.0 by default
+
+Structure: ModelInferenceDataYolo
+Public members:
+m_input_data, no-type pointer, nullptr by default
+m_output_data, no-type pointer, nullptr by default
+m_user_data, vector of no-type shared pointer, default is nullptr, contains some user-defined data for a batch, updated only by user's code
+m_size, 2 byte unsigned integer, 0 by default, actual batch size
+m_completed, vector of boolean
+
+Class: ModelYolo inherited from ModelScheduler
+Private members:
+m_batch_pool, vector of shared pointer on ModelInferenceDataYolo
+m_batch_available, vector of shared pointer on ModelInferenceDataYolo, empty by default
+m_threshold, float, 0.25 by default
+m_iou_threshold, float, 0.45 by default
+"allocate_input" method:
+  using hipMalloc allocates m_batch_size*3*MODEL_INPUT_WIDTH*MODEL_INPUT_HEIGHT*sizeof(float) bytes of memory.
+  check each hipMalloc call result and throw an exception if it fails.
+  return allocated pointer.
+"allocate_output" method:
+  using hipMalloc allocates m_batch_size*MODEL_OUTPUT_LEN*(yolo_classes.size() + 4)*sizeof(float) bytes of memory.
+  check each hipMalloc call result and throw an exception if it fails.
+  return allocated pointer.
+Protected members:
+"init_inputs" virtual method:
+  create m_actual_thread_count amount of ModelInferenceDataYolo and store it in m_batch_pool.
+  for each element in m_batch_pool:
+    allocate input;
+    resize m_completed to m_batch_size and set elements to false.
+    resize m_user_data to m_batch_size and set elements to nullptr.
+"init_outputs" virtual method:
+  for each element in m_batch_pool allocate output.
+"pre_process" virtual method:
+  arguments:
+    scheduler, pointer on a ModelScheduler,
+    program, pointer on a migraphx::program,
+    inference_data_ptr, pointer on no-type.
+  functionality:
+    empty body.
+"iou_compute" method:
+  arguments:
+    detection1, reference on ModelYoloDetection.
+    detection2, reference on ModelYoloDetection.
+  functionality:
+    return intersection over union of detection1 and detection2.
+"non_max_suppression" method:
+  arguments:
+    detections_all, reference on vector of ModelYoloDetection.
+    detections, reference on vector of ModelYoloDetection.
+  functionality:
+    sort detections_all by m_score in descending order.
+    for each detection_src in detections_all:
+      for each detection_dst in detections:
+        if detection_src.m_class_id != detection_dst.m_class_id or iou_compute(detection_src, detection_dst) is less than m_iou_threshold then
+          add detection_src to detections.
+"extract_detections" method:
+  arguments:
+    batch_output, pointer on float, shape is ((yolo_classes.size() + 4), MODEL_OUTPUT_LEN).
+    detections, reference on vector of ModelYoloDetection.
+  functionality:
+    check that batch_output is not nullptr, throw an exception if it is.
+    clear detections.
+    create temporary vector of ModelYoloDetection named detections_all.
+    for each channel in range 0..MODEL_OUTPUT_LEN - 1:
+      create a ModelYoloDetection named detection.
+      iterating over first dimension from 4 to (yolo_classes.size() + 4):
+        store a max value as detection.m_score and its index as detection.m_class_id.
+      store m_width, m_height from batch_output for selected channel.
+      store m_x, m_y from batch_output for selected channel, minus m_width / 2 for m_x and m_height / 2 for m_y.
+      store m_right, m_bottom from batch_output for selected channel, plus m_width / 2 for m_right and m_height / 2 for m_bottom.
+      if detection.m_score is greater than m_threshold then add detection to detections_all.
+    call non_max_suppression with detections_all and detections.
+"post_process" virtual method:
+  arguments:
+    callback_data, reference on ModelCallback structure,
+    inference_data_ptr, pointer on no-type.
+  functionality:
+    cast inference_data_ptr as reference ModelInferenceDataYolo named inference_data.
+    allocate temporary output_data on heap with size equal to "allocate_output" size.
+    copy memory from inference_data.m_output_data to temporary output_data.
+    check the memory copy call's result and throw an exception if it fails.
+    put shared pointer on vector of vector of ModelYoloDetection, named batch_detections_ptr, to callback_data.m_model_data.
+    resize batch_detections_ptr to inference_data.m_size.
+    call extract_detections with calculated output's offset using (batch_index * MODEL_OUTPUT_LEN * (yolo_classes.size() + 4)) and batch_detections_ptr[batch_index] for each batch_index in range 0..inference_data.m_size - 1.
+    using std::fill set each item in inference_data.m_completed to false.
+    set inference_data.m_size to 0.
+    delete temporary output_data.
+"get_available_batch" virtual method, returns no-type pointer:
+  lock current object.
+  if m_flush is false then:
+    find any element in m_batch_available where all m_completed elements are true and m_size equal to m_batch_size.
+  else:
+    find any element in m_batch_available where count of m_completed items (which are equal to true) is equal to m_size.
+  remove found element from m_batch_available.
+  unlock current object.
+  return no-type pointer on found element or nullptr if nothing found.
+"do_inference" virtual method, not implemented:
+  arguments:
+    scheduler, pointer on a ModelScheduler,
+    program, pointer on a migraphx::program,
+    inference_data_ptr, pointer on no-type.
+  functionality:
+    cast inference_data_ptr as reference ModelInferenceDataYolo named inference_data.
+    assign parameter_shapes to program->get_parameter_shapes().
+    instantiate migraphx::program_parameters as program_parameters.
+    add parameter with name "main:#output_0", get shape from parameter_shapes with same name, data pointer from inference_data.m_output_data.
+    add parameter with name "images", get shape from parameter_shapes with same name, data pointer from inference_data.m_input_data.
+    eval program with program_parameters.
+"warm_up" method:
+  arguments:
+    program, pointer on a migraphx::program.
+  functionality:
+    check that m_batch_pool isn't empty, throw an exception if it is.
+    call do_inference with this, program and pointer on a first element in m_batch_pool.
+Public members:
+Class constructor
+Class destructor (virtual)
+  Call stop.
+  Call hipFree for all pointers stored in m_batch_pool, ignore return value.
+  Free other allocated resources.
+"decoder_callback" static method:
+  arguments:
+    declaration is identical to DecoderCallbackFunc.
+  functionality:
+    cast no-type argument as reference on ModelYolo name model_scheduler.
+    cast DecoderCallback's m_hip_stream as hipStream_t named hip_stream.
+    assign batch_data to model_scheduler.lock_input(batch_index).
+    store DecoderCallback's m_user_data in batch_data.m_user_data[batch_index].
+    call Nv12ToResizedRGB with data from DecoderCallback, use MODEL_INPUT_WIDTH as dst_width, MODEL_INPUT_HEIGHT as dst_height, m_input_data[batch_index] as rgb_plane, hip_stream.
+    call model_scheduler.unlock_input().
+    call hipStreamSynchronize with hip_stream.
+    call model_scheduler.process_data().
+Getters and setters for
+  m_threshold, m_iou_threshold,
+  with prefixes "get_" and "set_".
+"get_channels" static method, returns 3.
+"get_width" static method, returns MODEL_INPUT_WIDTH.
+"get_height" static method, return MODEL_INPUT_HEIGHT.
+"get_output_size" static method, returns MODEL_OUTPUT_LEN.
+"get_name_by_id" static method:
+  arguments:
+    id, 8 byte unsigned size.
+  functionality:
+    check that id is in range 0..79, throw an exception if not.
+    return a string from map yolo_classes.
+"lock_input" virtual method, returns no-type pointer:
+  arguments:
+    batch_index, reference on 2 byte unsigned integer.
+  functionality:
+    lock current object.
+    find any element in m_batch_available where m_size less than m_batch_size.
+    if nothing found - find any element in m_batch_pool where m_size less than m_batch_size.
+    if found - push it to m_batch_available.
+    if nothing found - allocate a new ModelInferenceDataYolo:
+      allocate new input and output;
+      resize m_completed to m_batch_size and set elements to false;
+      resize m_user_data to m_batch_size and set elements to nullptr;
+      set m_size to 0;
+      push it to m_batch_pool and m_batch_available.
+    set batch_index to found element's m_size.
+    increment found element's m_size.
+    unlock current object.
+    return pointer on found element.
+"unlock_input" virtual method:
+  arguments:
+    batch, no-type pointer,
+    batch_index, 2 byte unsigned integer.
+  functionality:
+    lock current object.
+    cast batch as reference on ModelInferenceDataYolo named inference_data.
+    set m_completed for batch_index to true.
+    unlock current object.
+"has_tasks" virtual method:
+  return true if m_batch_available isn't empty.

@@ -1,0 +1,33 @@
+Dependencies:
+  !codestyle.pmt as requirement to follow
+
+Task:
+Using C++, do not generate any source-code related text while generation.
+1. Get Dependencies and get it into account.
+2. Declarations must be stored in "decoder_callback.hpp".
+3. Definitions must be stored in "decoder_callback.cpp".
+4. Tests must use Google Test as base and stored in an existing subfolder "tests", file name is "tests_decoder_callback.cpp", main() function exist in another source.
+5. Then take description below and generate sources as described, do ignore lines started with "Debug:"
+6. After that generate only tests for described structures, no need to generate common code. If test requires a bitstream then use file named "test_bitstream.bin" as source.
+7. Don't touch any other files, except listed
+
+CodeStyle:
+Class members has a snake-style naming, instance variables prefix is "m_", common variables prefix is "c_".
+Variables naming in functions: snake style, without prefix.
+Don't Add to each method call "std::cout << __FUNCTION__ << std::endl;" at the beginning.
+
+Structure: DecoderCallback
+Public members:
+m_decoder_context, no-type pointer, default is nullptr, contains pointer on a DecoderContext which called the callback
+m_hip_stream, no-type pointer, default is nullptr, contains pointer on a HIP Stream
+m_decode_index, 8 byte unsigned integer, default value is 0, contains a decode index of a picture
+m_display_index, 8 byte unsigned integer, default value is 0, contains a display index of a picture
+m_dev_mem_ptr, array of 3 no-type pointers, contains identifiers of memory with a frame data
+m_pitch, array of 3 4-byte usigned integer values, contains a horizontal pitch for each frame data
+m_frame_width, 4 byte unsigned integer, contains frame width
+m_frame_height, 4 byte unsigned integer, containts frame height
+m_stop, boolean, default is false, indicates that further callbacks should be stopped
+m_user_data, no-type shared pointer, default is nullptr, contains some user-defined data, updated only by user's callbacks
+
+Type:
+Define a type of DecoderCallbackFunc which points on function which accepts reference on a DecoderCallback structure and no-type pointer on call_data.

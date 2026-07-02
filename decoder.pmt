@@ -1,0 +1,218 @@
+Dependencies:
+  !codestyle.pmt as requirement to follow
+  Read from web as "rocdecode/rocparse.h": https://github.com/ROCm/rocDecode/blob/develop/api/rocdecode/rocparser.h
+  Read from web as "rocdecode/rocdecode.h": https://github.com/ROCm/rocDecode/blob/develop/api/rocdecode/rocdecode.h
+  decoder_callback.hpp
+
+Task:
+Using C++, do not generate any source-code related text while generation.
+1. Get Dependencies and get it into account.
+2. Declarations must be stored in "decoder_context.hpp".
+3. Definitions must be stored in "decoder_context.cpp".
+4. Tests must use Google Test as base and stored in an existing subfolder "tests", file name is "tests_decoder_context.cpp", main() function exist in another source.
+5. Then take description below and generate sources as described, do ignore lines started with "Debug:"
+6. After that generate only tests for described structures, no need to generate common code. If test requires a bitstream then use file named "test_bitstream.bin" as source.
+7. Don't touch any other files, except listed
+
+Define:
+MAX_DECODE_SURFACES, equals to 5
+
+Structure: DataChunk
+Structure is used only in DecoderContext declaration, put only forward declaration into a header.
+Public members:
+m_data, pointer on 1 byte unsigned integer, default value is nullptr, contains pointer on externally allocated data
+m_size, 8 byte unsigned size, default value is 0, means size of data which m_data points on
+m_pts, 8 byte signed integer, means "timestamp"
+
+Class: DecoderContext
+Private members:
+c_timestamp, milliseconds, default value is 0
+m_mutex, mutex, created in constructor, need to make a class instance thread safe
+m_guard, unique pointer on std::lock_guard, used for keeping lock between "lock"/"unlock" calls
+m_locked, boolean, default valus is false, means that context is locked by some thread
+c_device_count, integer, default value is 0, variable is common for all instances
+m_device_id, integer, default value is -1, -1 means "Not Set", any other value - device index from range 0..c_device_count
+m_hip_stream, hipStream_t, default value is nullptr, HIP Stream used for pre- and post-processing, allocation is managed externally
+m_parser, RocdecVideoParser, default value is nullptr
+m_decoder, rocDecDecoderHandle, default value is nullptr
+m_decode_surfaces, 8 byte unsigned size, default is 0, amount of surfaces needed to work decoder
+m_chunks, FIFO queue of DataChunk, empty by default, contains descriptors of an each data chunk, all access must be thread safe
+m_source_empty, boolean, default value is false, means that even m_chunks is empty - decoder still waits more data from source
+m_stream_data, shared pointer on 1 byte unsigned integer, default is nullptr
+m_stream_size, 8 byte unsigned size, default value is 0, means size of allocated m_stream_data
+m_parsed_chunks, 8 byte unsigned size, default value is 0, means amount of parsed chunks from available m_chunks
+m_decoding_frames, 8 byte unsigned size, default value is 0, means amount of decoding (sent to a decoder) frames
+m_decoded_frames, 8 byte unsigned size, default value is 0, means amount of decoded (returned from decoder) frames
+m_coded_width, 2 byte unsigned size, default value is 0
+m_coded_height, 2 byte unsigned size, default value is 0
+m_decoder_callbacks, vector of pairs (DecoderCallbackDescriptor, no-type pointer), contains list of callbacks
+Protected methods:
+"init_device_count" method
+  functionality:
+    If c_device_count is 0 then calls hipGetDeviceCount to get an actual device count in a system.
+    Throws an exception in case call of hipGetDeviceCount is failed.
+"handle_sequence" method
+  arguments:
+    user_data, pointer on void, in fact contains pointer on DecoderContext object
+    format, pointer on RocdecVideoFormat
+  functionality:
+    Set:
+      m_decode_surfaces to "min_num_decode_surfaces" from "format".
+    Call create_decoder for passed format.
+"handle_decode" method
+  arguments:
+    user_data, pointer on void, in fact contains pointer on DecoderContext object
+    params, pointer on RocdecPicParams
+  functionality:
+    Call rocDecDecodeFrame for passed params.
+    Check result and throw an exception in case of error.
+    Thread unsafe: increment m_decoding_frames.
+"handle_display" method
+  arguments:
+    user_data, pointer on void, in fact contains pointer on DecoderContext object
+    display_info, pointer on RocdecParserDispInfo
+  functionality:
+    Thread unsafe:
+      Define a RocdecProcParams structure named params and set fields progressive_frame and top_field_first from display_info.
+      Create a local DecoderCallback object decoder_callback_info.
+      Set m_decoder_context to current decoder context.
+      Set m_display_index, m_frame_width, m_frame_width, m_hip_stream of the object to known display_info->picture_index, m_coded_width, m_coded_height, m_hip_stream.
+      Call rocDecGetVideoFrame for current decoder, decoder_callback_info.m_dec_mem_ptr, decoder_callback_info.m_pitch and params. Throw an exception in case the call is failed.
+      Call each callback from m_decoder_callbacks with decoder_callback_info, if decoder_callback_info.m_stop is true after call - stop calling callbacks.
+      Decrement m_decoding_frames,
+      Increment m_decoded_frames.
+"create_parser" method
+  functionality:
+    Destroys existing parser if it isn't nullptr.
+    File structure of RocdecParserParams with further data:
+      user_data is pointer on current object
+      codec_type is rocDecVideoCodec_HEVC
+      clock_rate is 1000
+      max_num_decode_surfaces is equal to MAX_DECODE_SURFACES
+      max_display_delay is 1,
+      callbacks: handle_sequence, handle_decode, handle_display.
+    Creates m_parser using rocDecCreateVideoParser.
+"destroy_parser":
+  functionality:
+    Destroys m_parser using rocDecDestroyVideoParser and set it to nullptr.
+"create_decoder":
+  arguments:
+    format, pointer on RocdecVideoFormat
+  functionality:
+    Destroys existing decoder if it isn't nullptr.
+    Requirements:
+      format's "codec" is used for "codec_type" field in create_info;
+      format's "min_num_decode_surfaces" is used for "num_decode_surfaces" field in create_info;
+      create_info's target_width and target_height should be calculated like: (format->display_area.right - format->display_area.left + 1) & ~1;
+      required fields: chroma_format, width, height.
+    File structure of RocDecoderCreateInfo named create_info with data, received by format argument.
+    File structure of RocdecDecodeCaps named decoder_caps with data in create_info,
+      set device_id to m_device_id.
+    Call rocDecGetDecoderCaps.
+    Throw an exception if rocDecGetDecoderCaps failed.
+    Throw an exception if decoder_caps.is_supported is false.
+    Throw an exception if create_info.max_width or create_info.max_height is bigger than in received decoder_caps.
+    Call rocDecCreateDecoder and throw an exception in case call is failed.
+    Set:
+      m_coded_width to decoder's target_width;
+      m_coded_height to decoder's target_height;
+"destroy_decoder" method
+  Destroys m_decoder using rocDecDestroyDecoder and set it to nullptr.
+"clear_chunks" method:
+  For all chunks set m_data pointer to nullptr, m_size to 0, m_pts to 0.
+  Clear m_chunks vector.
+"clear_bitstream" method:
+  Free m_stream_data.
+  Set m_stream_size to 0.
+"find_chunks" method:
+  If no m_stream_data or m_stream_size is 0 then throw an exception.
+  Check m_stream_size is bigger than 5 bytes, throw exception if something wrong.
+  Create a first chunk which points on a m_stream_data beginning.
+  Cycle from fourth byte until m_stream_size - 5:
+    Check bytes in current position if, is it equal to 0x00000001, go to next byte if not.
+    Get following byte into frame_type variable using formula: (*(data + i + 4) >> 1) & 0x3f.
+    If frame_type is less or equal to 1 then push a new DataChunk into m_chunks which contains:
+      Current position in m_stream_data, size (difference between current position and previous chunk), pts is 0.
+Public members:
+Class constructor
+Class destructor (virtual)
+  Destroy m_parser, m_decoder.
+  Clear chunks.
+  Clear bitstream.
+  Freeing other allocated resources.
+"init" method
+  arguments:
+    device_id, type is same as m_device_id
+  functionality:
+    Calls init_device_count, then check that passed device_id is in allowed range.
+    Throws an exception in case of wrong device_id.
+    Stores device_id in m_device_id.
+    Calls create_parser.
+    Set m_parsed_chunks, m_decoding_frames, m_decoded_frames to 0.
+"get_available_chunks" method,
+    returns m_chunks.size().
+"is_decoder_initialized",
+    returns true if m_decoder isn't nullptr.
+Getters for
+  m_parsed_chunks, m_decoding_frames, m_decoded_frames, m_source_empty
+  with prefix "get_"
+  which returns corresponding variables.
+Setters for
+  m_source_empty (true by default)
+  with prefix "set_"
+  which sets corresponding variables.
+"load_bitstream" method
+  arguments:
+    full_path, string, absoulte or relative path to a bitstream
+  functionality:
+    Thread safe using m_mutex.
+    If m_chunks has content then call "clear_chunks".
+    Using std::ifstream named fl open a passed full_path.
+    Store size of fl in m_stream_size.
+    Check size is bigger than 5 bytes (Comment: NAL Unit beginning 0x00000001 + frame_type).
+    If m_stream_data isn't nullptr - clear bitstream.
+    Allocate m_stream_data with m_stream_size.
+    Read all data from fl into m_stream_data.
+    Call find_frames.
+    Set m_source_empty to true.
+    While is_decoder_initialized() is false - call parse_next_chunk.
+"push_chunk" method:
+  arguments:
+    data, no-type pointer, contains pointer on externally allocated data
+    size, 8 byte unsigned size, contains size of data
+    pts, 8 byte signed integer, contains "timestamp", default value is 0
+  functionality:
+    thread unsafe, add a new DataChunk to m_chunks with passed data, size and pts.
+"parse_next_chunk" method:
+  Check m_chunks.size() return false if it is empty.
+  File RocdecSourceDataPacket structure named data_packet by DataChunk from first m_chunks item.
+  RocdecSourceDataPacket has "pts" field for DataChunk "m_pts" field.
+  Set data_packet.flags to (m_source_empty & m_chunks.empty() & ROCDEC_PKT_ENDOFSTREAM).
+  Increment m_parsed_frames.
+  Call rocDecParseVideoData and check result, throw an exception in case of failed.
+  Return true.
+"push_output_callback" method:
+  arguments:
+    callback_func, DecoderCallbackFunc
+    call_data, no-type pointer on call-related data (like a pointer on a object)
+  functionality:
+    thread unsafe, add a pair (callback_func, call_data) to m_decoder_callbacks.
+"remove_output_callback" method:
+  arguments:
+    callback_func, DecoderCallbackFunc
+  thread unsafe, removes all callback_func in m_decoder_callbacks
+"pop_output_callback" method:
+  thread unsafe, return a last element from m_decoder_callbacks and remove it from the vector.
+"lock" method:
+  arguments:
+    hip_stream, hipStream_t
+  functionality:
+    store a new std::lock_guard in m_guard, throws an error if already locked, set m_locked to true,
+    store hip_stream in m_hip_stream.
+"unlock" method:
+  throws an error if isn't locked, set m_hip_stream to nullptr, set m_locked to false,
+  reset m_guard to unlock the object.
+"is_locked" method:
+  returns state of m_locked.
+"has_tasks" method:
+  returns true if m_chunks is not empty or m_decoding_frames is not 0.
